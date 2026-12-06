@@ -124,7 +124,8 @@ class RankCommandSpec(unittest.TestCase):
     def test_step4_documents_verbatim_no_accumulate_and_untrusted_data_rules(self):
         sections = _sections(COMMAND.read_text(encoding="utf-8"))
         step4 = sections.get("Step 4: Update State", "")
-        self.assertIn("verbatim", step4, "Step 4 must require storing gaps/strengths verbatim, never reformatted")
+        self.assertIn("own wording", step4, "Step 4 must keep gaps/strengths in the agent's own wording, never paraphrased")
+        self.assertIn("untrusted_fields", step4, "Step 4 must name the cleaning applied to stored gaps/strengths")
         self.assertIn("replaces", step4, "Step 4 must state that --all re-scoring replaces, not accumulates, the arrays")
         self.assertIn("untrusted data", step4, "Step 4 must restate that stored gaps/strengths are untrusted data")
 

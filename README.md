@@ -187,7 +187,7 @@ This runs the full workflow: evaluate fit, draft CV + cover letter, review with 
 | `/outcome` | Records results, archives what you sent, and drafts follow-ups |
 | `/gmail-sync` | Proposes application status updates from your Gmail |
 | `/notion-sync` | Publishes a read-only view of your pipeline to Notion |
-| `/html-report` | Generates an offline dashboard of your applications |
+| `/html-report` | Generates an offline dashboard of your open opportunities and applications |
 | `/expand` | Adds competencies found in your public profiles and course syllabi |
 | `/upskill` | Maps your skill gaps and builds a learning plan |
 | `/add-template` | Registers your own CV or cover letter template |
@@ -204,7 +204,7 @@ This runs the full workflow: evaluate fit, draft CV + cover letter, review with 
 - **`/rank`** bridges `/scrape` and `/apply`: it batch-scores all newly scraped postings against the fit framework (parallel agents fetch each posting and score the five evaluation dimensions) and returns a ranked shortlist with honest per-job strengths and gaps. Deal-breakers veto, deadlines get urgency flags, dead postings get marked expired. Pick a number and it hands off to the full `/apply` workflow.
 - **`/expand`** enriches your profile by scanning public sources you've already linked in it (GitHub repos, portfolio site, Kaggle, Google Scholar) and looking up syllabi for named courses and certifications. Discovered competencies are added to your profile with a source tag. Useful right after `/setup` to surface skills that documents alone don't make explicit.
 - **`/upskill`** analyzes the gap between your profile, your tracked job postings, and your ranked-but-untracked postings (`/rank`'s recorded gaps in `job_scraper/seen_jobs.json`) — or a single posting via `/upskill <URL>`. Produces a prioritized heatmap of skill gaps and a learning plan with web-searched study resources and time estimates. Useful for career planning between applications.
-- **`/html-report`** runs `tools/html_report.py` to generate a self-contained HTML dashboard from `job_search_tracker.csv` and the application archives: a KPI strip, funnel, status, applications-over-time, stage, sector and channel charts (inline SVG and CSS), a follow-up table and a sortable, filterable applications table, with system fonts and light and dark themes. Opens directly in a browser, fully offline. Re-run it any time after `/apply` or `/outcome` adds new entries.
+- **`/html-report`** runs `tools/html_report.py` to generate a self-contained HTML dashboard of the whole search: the ranked jobs you haven't applied to yet (score, verdict, deadline with a closing-soon marker, fit flags, strengths/gaps) above your applications from `job_search_tracker.csv` and the archives — a KPI strip, funnel, status, applications-over-time, stage, sector and channel charts (inline SVG and CSS), a follow-up table and a sortable, filterable applications table, with system fonts and light and dark themes. Opens directly in a browser, fully offline. Re-run it any time after `/scrape`, `/rank`, `/apply` or `/outcome`.
 - **`/add-template`** registers your own CV or cover letter template (LaTeX, Typst, or another toolchain) in place of the stock ones. It captures the template's instructions (source extension, compile command, fonts, style rules, page limit), runs a mandatory test compile, and wires the template into `/apply`. See [Custom templates](#custom-templates) below.
 - **`/add-portal`** generates a job-portal search skill for a job board in your market. It investigates the portal (search URL pattern, result structure, access rules), scaffolds the CLI skill from the same structure as the community portals, and test-runs a live query before registering. See [Job search tools](#job-search-tools) below.
 
@@ -381,7 +381,7 @@ ai-job-search/
 │   │   ├── outcome.md                 # /outcome record application results, archive materials
 │   │   ├── gmail-sync.md              # /gmail-sync auto-detect application status from Gmail
 │   │   ├── interview.md               # /interview stage-specific prep pack + mock interview
-│   │   ├── html-report.md             # /html-report generate application tracker dashboard
+│   │   ├── html-report.md             # /html-report generate job search dashboard (opportunities + applications)
 │   │   ├── notion-sync.md             # /notion-sync one-way pipeline view in a Notion database
 │   │   └── reset.md                   # /reset wipe profile data or documents folder
 │   ├── skills/
@@ -397,7 +397,9 @@ ai-job-search/
 │   │   ├── job-scraper/               # Job search orchestration
 │   │   └── upskill/                   # /upskill skill gap analysis and learning plan
 │   └── settings.json                  # Claude Code permissions (shared, scoped)
-├── .agents/skills/                    # Job portal CLIs you copy in from community-portals (none shipped)
+├── .agents/skills/                    # Job portal CLI tools
+│   ├── linkedin-search/               # LinkedIn public job listings (country-agnostic)
+│   └── freehire-search/               # freehire.me tech job aggregator (multi-market, REST API)
 ├── assets/                            # README artwork (Pip the mascot, animated SVG diagrams)
 ├── cv/
 │   └── main_example.tex               # moderncv LaTeX template

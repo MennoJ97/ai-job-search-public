@@ -919,6 +919,34 @@ class InputHandling(GuardFixture):
                 self.assertFalse(target.exists())
                 self.assertNotIn("saved=", out)
 
+    def test_out_through_a_symlink_into_the_repo_is_refused(self):
+        # A link outside the repo to one of its subdirectories, or a dangling
+        # link to a file not yet in it: the spelled path has no ancestor equal
+        # to the root, so only the resolved walk catches them.
+        repo = Path(posting_guard.ROOT)
+        dir_link, file_link = self.tmp / "to_cv", self.tmp / "to_new.txt"
+        landed = repo / "cv" / "cleaned_via_link.txt"
+        try:
+            dir_link.symlink_to(repo / "cv", target_is_directory=True)
+            file_link.symlink_to(landed)
+        except OSError as exc:
+            self.skipTest(f"cannot create symlinks here: {exc}")
+        self.addCleanup(lambda: landed.unlink(missing_ok=True))  # never leave a write behind
+        for target in (dir_link / "cleaned_via_link.txt", file_link):
+            with self.subTest(target=target.name):
+                code, out, err = self.run_main("--text", "--out", str(target), stdin_text="Job.\nPlain.\n")
+                self.assertEqual(code, 2, err)
+                self.assertIn("refusing to write inside the repo", err)
+                self.assertFalse(landed.exists())
+                self.assertNotIn("saved=", out)
+
+    def test_undecidable_repo_check_refuses(self):
+        def broken_samefile(a, b):
+            raise PermissionError("stat denied")
+        original = posting_guard.os.path.samefile
+        posting_guard.os.path.samefile = broken_samefile
+        self.addCleanup(setattr, posting_guard.os.path, "samefile", original)
+        self.assertTrue(posting_guard._inside_repo(self.tmp / "cleaned.txt"))
     def test_out_in_home_directory_is_refused(self):
         target = Path.home() / f".posting_guard_test_{os.getpid()}"
         self.addCleanup(lambda: target.unlink(missing_ok=True))

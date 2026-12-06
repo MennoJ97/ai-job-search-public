@@ -1,0 +1,69 @@
+%% Cover letter - [YOUR_NAME] - [COMPANY], [ROLE]
+%% Template: clean-rule (templates/cover_letters/clean-rule/). Compile with xelatex (see TEMPLATE.md).
+\documentclass[10pt,a4paper]{article}
+
+% !TEX program = xelatex
+\usepackage{fontspec}
+% Dutch letters only: \usepackage[dutch]{babel} % Dutch hyphenation for long compounds
+% Proxima Nova if its files are in fonts/ next to the .tex, otherwise TeX Gyre Heros
+\IfFileExists{fonts/ProximaNova-Regular.otf}{%
+  \setmainfont{ProximaNova-Regular.otf}[Path=fonts/, BoldFont=ProximaNova-Bold.otf]%
+}{%
+  \setmainfont{TeX Gyre Heros}%
+}
+\usepackage[left=2.4cm,right=2.4cm,top=1.2cm,bottom=1.5cm]{geometry}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{pdftitle={[YOUR_NAME] - Cover letter - [ROLE], [COMPANY]}, pdfauthor={[YOUR_NAME]}}
+
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{9pt}
+\setlist[itemize]{leftmargin=1.3em,itemsep=3pt,topsep=0pt,parsep=0pt,label=\textbullet}
+
+% ---------- Edit these ----------
+\newcommand{\recipient}{[COMPANY]}
+\newcommand{\letterdate}{[DATE]}
+
+\begin{document}
+\small
+
+% ---------- Header ----------
+% Name as a letterhead line (bold, 12 pt), not a display heading: a 32 pt name looks odd on a letter.
+\noindent
+\begin{minipage}[t]{0.60\textwidth}
+  \raggedright
+  {\fontsize{12}{15}\selectfont\bfseries [YOUR_NAME]} \\
+  [YOUR_PHONE] \\
+  \href{mailto:[YOUR_EMAIL]}{[YOUR_EMAIL]}
+\end{minipage}%
+\hfill
+\begin{minipage}[t]{0.38\textwidth}
+  \raggedleft
+  {\bfseries \recipient} \\
+  {\bfseries \letterdate}
+\end{minipage}
+
+\vspace{5pt}
+\noindent\rule{\linewidth}{0.6pt}
+\vspace{5pt}
+
+% ---------- Body ----------
+% Dutch letters: start with {\bfseries Betreft: [ROLE] (vacature [NUMBER])} as its own paragraph.
+[SALUTATION]
+
+[OPENING_PARAGRAPH]
+
+[BULLET_INTRO]
+\begin{itemize}
+  \item \textbf{[LABEL]:} [BULLET_TEXT]
+\end{itemize}
+
+[BODY_PARAGRAPH]
+
+[CLOSING_PARAGRAPH]
+
+[SIGN_OFF], \\
+[YOUR_NAME]
+
+\end{document}

@@ -314,6 +314,34 @@ class SchemeAndPathGuards(FetchPageFixture):
         self.assertIn("inside the repo", err)
         self.assertFalse(inside.exists())
 
+    def test_refuses_out_through_a_symlink_into_the_repo(self):
+        # The identity walk followed only the spelled path, so a link outside
+        # the repo to one of its subdirectories (or a dangling link to a file
+        # not yet in it) had no ancestor equal to the root and was written.
+        dir_link, file_link = self.tmp / "to_cv", self.tmp / "to_new.html"
+        landed = REPO_ROOT / "cv" / "fetched_via_link.html"
+        try:
+            dir_link.symlink_to(REPO_ROOT / "cv", target_is_directory=True)
+            file_link.symlink_to(landed)
+        except OSError as exc:
+            self.skipTest(f"cannot create symlinks here: {exc}")
+        self.addCleanup(lambda: landed.unlink(missing_ok=True))
+        fetch_page.gate = lambda url: self.fail("gate must not run for a refused --out")
+        for target in (dir_link / "fetched_via_link.html", file_link):
+            with self.subTest(target=target.name):
+                code, out, err = self.run_main(f"{self.base}/ok.html", "--out", str(target))
+                self.assertEqual(code, 2, out + err)
+                self.assertIn("inside the repo", err)
+                self.assertFalse(landed.exists())
+
+    def test_undecidable_repo_check_refuses(self):
+        def broken_samefile(a, b):
+            raise PermissionError("stat denied")
+        original = fetch_page.os.path.samefile
+        fetch_page.os.path.samefile = broken_samefile
+        self.addCleanup(setattr, fetch_page.os.path, "samefile", original)
+        self.assertTrue(fetch_page._inside_repo(self.out))
+
 
 class RobotsGate(FetchPageFixture):
     def test_refuses_when_robots_gate_denies(self):

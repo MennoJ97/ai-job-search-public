@@ -113,25 +113,27 @@ def _inside_repo(path: Path) -> bool:
     Compares by identity, not by string: the nearest existing ancestor of the
     target is checked against the repo root with `os.path.samefile`, so a
     differently cased spelling of the repo path (macOS and Windows file
-    systems are case-insensitive) or a symlinked parent still counts as inside.
+    systems are case-insensitive) still counts as inside. The walk runs on the
+    path both as spelled and resolved, so a symlink outside the repo that
+    points into a subdirectory of it (`/tmp/link -> <repo>/cv`), or a dangling
+    link to a file not yet there, counts as inside too. An undecidable check
+    (an OSError) counts as inside: refuse rather than write.
     """
     candidate = path.expanduser()
     if not candidate.is_absolute():
         candidate = Path.cwd() / candidate
-    probe = candidate
-    while not probe.exists():
-        parent = probe.parent
-        if parent == probe:
-            return False
-        probe = parent
-    # Walk up by identity: samefile sees through case differences and symlinks
-    # that a resolved-path string comparison does not.
-    for ancestor in (probe, *probe.parents):
-        try:
-            if os.path.samefile(ancestor, ROOT):
-                return True
-        except OSError:
-            return False
+    try:
+        for start in (candidate, Path(os.path.realpath(candidate))):
+            probe = start
+            while not probe.exists() and probe.parent != probe:
+                probe = probe.parent
+            # Walk up by identity: samefile sees through case differences that
+            # a resolved-path string comparison does not.
+            for ancestor in (probe, *probe.parents):
+                if os.path.samefile(ancestor, ROOT):
+                    return True
+    except OSError:
+        return True
     return False
 
 EXCERPT = 120

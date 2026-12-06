@@ -14,6 +14,28 @@ from urllib.parse import urlsplit
 
 from job_key import make_key
 from rank_state import STATE, TRACKER, _force_utf8_output, load_state, norm, save_state, tracker_pairs
+from untrusted_fields import COMPANY_MAX, LOCATION_MAX, REDACTED, TITLE_MAX, clean_field
+
+# The free-text fields a portal hit carries into the history, with their caps.
+# They are printed back to the model on every later /scrape and /rank, so they
+# are cleaned before dedup (the cleaned value is the one compared and stored).
+TEXT_FIELDS = (("title", TITLE_MAX), ("company", COMPANY_MAX), ("location", LOCATION_MAX))
+
+
+def clean_job(job: dict) -> None:
+    """Neutralise a hit's title/company/location in place.
+
+    A title or company that looks like an instruction is an error, not a value
+    to store: both feed the entry's key and dedup identity, so a redacted
+    placeholder would collide every such hit into one. A location is only
+    display text, so it is stored redacted.
+    """
+    for field, limit in TEXT_FIELDS:
+        if isinstance(job.get(field), str):
+            job[field] = clean_field(job[field], limit)
+    for field in ("title", "company"):
+        if job.get(field) == REDACTED:
+            raise ValueError(f"job {field} looks instruction-like")
 
 
 def read_jobs(path: Path) -> list:
@@ -70,6 +92,7 @@ def select(jobs: list, seen: dict, tracker: set, *, strict: bool = False) -> tup
         try:
             if not isinstance(job, dict):
                 raise ValueError("job is not an object")
+            clean_job(job)
             url, pair = identity(job)
         except ValueError as exc:
             if strict:

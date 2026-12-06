@@ -188,21 +188,25 @@ def _inside_repo(path: Path) -> bool:
     # string that is not under ROOT yet lands in the repo. Walk up to the
     # nearest existing ancestor - the target itself is usually not there yet -
     # and ask the OS whether any ancestor is the repo root.
+    #
+    # Walk the path both as spelled and resolved. The spelled walk alone misses
+    # a symlink outside the repo that points into a subdirectory of it
+    # (`/tmp/link -> <repo>/cv`: no ancestor of `/tmp/link/x` is the root), and
+    # a dangling link to a file not yet in the repo (`exists()` is false for it).
+    # An undecidable check refuses rather than writes.
     candidate = path.expanduser()
     if not candidate.is_absolute():
         candidate = Path.cwd() / candidate
-    probe = candidate
-    while not probe.exists():
-        parent = probe.parent
-        if parent == probe:
-            return False
-        probe = parent
-    for ancestor in (probe, *probe.parents):
-        try:
-            if os.path.samefile(ancestor, ROOT):
-                return True
-        except OSError:
-            return False
+    try:
+        for start in (candidate, Path(os.path.realpath(candidate))):
+            probe = start
+            while not probe.exists() and probe.parent != probe:
+                probe = probe.parent
+            for ancestor in (probe, *probe.parents):
+                if os.path.samefile(ancestor, ROOT):
+                    return True
+    except OSError:
+        return True
     return False
 
 

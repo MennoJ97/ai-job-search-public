@@ -5,7 +5,11 @@ Data comes from tools/report_data.py (unchanged figures); this module only
 draws them. Charts are inline SVG or CSS, fonts are the system UI and
 monospace stacks, and the page makes no network requests.
 
-Usage: python3 tools/html_report.py [--out reports/application-dashboard.html] [--root .]
+Open opportunities (ranked jobs not yet in the tracker) come from
+tools/rank_state.py's read-only opportunities() query; the report never writes
+to job_scraper/seen_jobs.json.
+
+Usage: python3 tools/html_report.py [--out reports/application-dashboard.html] [--root .] [--min-score N]
 """
 import argparse
 import contextlib
@@ -14,8 +18,10 @@ import os
 import sys
 import tempfile
 from html import escape
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from rank_state import opportunities  # noqa: E402
 from report_data import STAGES, STATUS_ORDER, load, when  # noqa: E402
 
 BLANK = "<span class='muted' aria-label='empty'>—</span>"
@@ -40,6 +46,112 @@ def undated(sent):
 
 def unknown_list(d):
     return ", ".join(sorted(s or "(empty)" for s in d["unknown"]))
+
+
+# Verdict pills reuse the status palette: green, blue, amber, red, slate.
+VERDICT = {"Strong Fit": "hired", "Good Fit": "active", "Moderate Fit": "interview",
+           "Weak Fit": "rejected", "Poor Fit": "drafted"}
+VERDICT_ORDER = list(VERDICT)
+
+
+def load_opportunities(root, today, min_score=0):
+    """rank_state.py's read-only query over job_scraper/seen_jobs.json."""
+    root = Path(root)
+    return opportunities(root / "job_scraper" / "seen_jobs.json", root / "job_search_tracker.csv", today, min_score)
+
+
+def awaiting_rank(opp):
+    pipe = opp.get("pipeline") or {}
+    return pipe.get("new", 0) + pipe.get("unreachable", 0)
+
+
+def opp_link(r):
+    """The title, linked only for an http(s) URL. Every field here was written from posting text."""
+    title, url = E(r.get("title") or "") or BLANK, (r.get("url") or "").strip()
+    if url.lower().startswith(("http://", "https://")):
+        return f"<a href='{E(url)}' rel='noopener noreferrer' target='_blank'>{title}</a>"
+    return title
+
+
+def opp_flags(r):
+    flags = []
+    if r.get("location_verdict") == "FLAG":
+        flags.append("Location needs a check")
+    if r.get("language_gate") == "FLAG":
+        flags.append("Language: " + (r.get("language_note") or "flagged"))
+    guard = r.get("guard")
+    if guard and guard != "clean":
+        flags.append(guard)
+    return "".join(f"<span class='flag' title='{E(f)}'>⚠</span>" for f in flags) or BLANK
+
+
+def opp_deadline(r):
+    dl = r.get("deadline")
+    if not dl:
+        return BLANK
+    left = r.get("days_left")
+    when_txt = "" if left is None else " · today" if left == 0 else f" · in {left} day{'s' if left != 1 else ''}"
+    return ("<span class='soon' title='Closing within 7 days'>⏰</span> " if r.get("urgent") else "") \
+        + f"{E(dl)}<span class='muted'>{E(when_txt)}</span>"
+
+
+def opp_notes(r):
+    s, g = r.get("strengths") or [], r.get("gaps") or []
+    if not s and not g:
+        return BLANK
+    items = "".join(f"<li>✓ {E(b)}</li>" for b in s) + "".join(f"<li>✗ {E(b)}</li>" for b in g)
+    return f"<details><summary>{len(s)} ✓ · {len(g)} ✗</summary><ul class='fit'>{items}</ul></details>"
+
+
+def render_opportunities(opp):
+    if not opp.get("state_found"):
+        return "<p class='empty'>No scraped jobs yet - run <code>/scrape</code> and <code>/rank</code>.</p>"
+    rows = opp["opportunities"]
+    trs = []
+    for r in rows:
+        verdict, score = r.get("rank_verdict") or "", r.get("rank_score")
+        pill = (f"<span class='badge b-{VERDICT.get(verdict, 'drafted')}' title='{E(verdict)}'>{E(score)}</span>"
+                if score is not None else BLANK)
+        text = " ".join(str(r.get(k) or "") for k in ("company", "title", "location")).lower()
+        trs.append(
+            f"<tr data-verdict='{E(verdict)}' data-urgent='{'1' if r.get('urgent') else ''}' data-text='{E(text)}'>"
+            f"<td class='num right'>{pill}</td><td><strong>{E(r.get('company') or '') or BLANK}</strong></td>"
+            f"<td>{opp_link(r)}</td><td>{E(r.get('location') or '') or BLANK}</td>"
+            f"<td class='num'>{opp_deadline(r)}</td><td>{opp_flags(r)}</td>"
+            f"<td class='num'>{E(r.get('rank_date') or '') or BLANK}</td><td class='notes'>{opp_notes(r)}</td></tr>")
+    body = "".join(trs) or "<tr><td colspan='8' class='empty'>No open ranked jobs.</td></tr>"
+    verdict_opts = "".join(f"<option>{E(v)}</option>" for v in VERDICT_ORDER)
+    extra = []
+    if opp["vetoed"]:
+        items = "".join(
+            f"<li><strong>{E(r.get('company') or '')}</strong> · {opp_link(r)} · "
+            + E(", ".join(x for x in (
+                "location FAIL" if r.get("location_verdict") == "FAIL" else "",
+                ("language FAIL" + (f" ({r.get('language_note')})" if r.get("language_note") else ""))
+                if r.get("language_gate") == "FAIL" else "") if x))
+            + "</li>" for r in opp["vetoed"])
+        extra.append(f"<details><summary>Vetoed ({len(opp['vetoed'])})</summary><ul class='plain'>{items}</ul></details>")
+    if opp["deadline_passed"]:
+        items = "".join(f"<li><strong>{E(r.get('company') or '')}</strong> · {opp_link(r)} · {E(r.get('deadline') or '')}</li>"
+                        for r in opp["deadline_passed"])
+        extra.append(f"<details><summary>Deadline passed ({len(opp['deadline_passed'])})</summary>"
+                     f"<p class='muted small'><code>/rank</code> retires these on its next run.</p><ul class='plain'>{items}</ul></details>")
+    n = len(rows)
+    return f"""<div class="filters">
+        <label>Verdict<select id="o-verdict"><option value="">All verdicts</option>{verdict_opts}</select></label>
+        <label class="check"><input id="o-soon" type="checkbox"> Closing soon only</label>
+        <label>Search<input id="o-q" type="search" placeholder="Company, role or location"></label>
+        <span class="count" id="o-count" aria-live="polite">{n} of {n}</span>
+      </div>
+      <div class="table-wrap">
+        <table class="data" id="opps">
+          <thead><tr><th scope="col" class="right">Score</th><th scope="col">Company</th><th scope="col">Role</th>
+          <th scope="col">Location</th><th scope="col">Deadline</th><th scope="col">Flags</th><th scope="col">Ranked</th>
+          <th scope="col">Fit notes</th></tr></thead>
+          <tbody>{body}</tbody>
+        </table>
+      </div>
+      {''.join(extra)}"""
 
 
 def hidden_table(caption, pairs):
@@ -107,7 +219,8 @@ def status_mix(counts):
             f"<ul class='legend'>{''.join(legend)}</ul>")
 
 
-def render(d):
+def render(d, opp=None):
+    opp = opp or {"state_found": False, "opportunities": [], "vetoed": [], "deadline_passed": [], "pipeline": {}}
     rows, sent, counts = d["rows"], d["sent"], d["counts"]
     today = datetime.date.fromisoformat(d["today"])
     fun = d["funnel"]
@@ -194,8 +307,15 @@ def render(d):
                + (f" Unrecognised status values ({E(unknown_list(d))}) are counted under Closed but left out "
                   "of the rate." if d["unknown"] else "") + "</p>")
 
+    open_rows = opp["opportunities"]
+    good = sum(1 for r in open_rows if r.get("rank_verdict") in ("Strong Fit", "Good Fit"))
+    opp_sub = (f"{len(open_rows)} open · {good} Strong/Good Fit · "
+               f"{sum(1 for r in open_rows if r.get('urgent'))} closing within 7 days · "
+               f"{awaiting_rank(opp)} awaiting /rank")
+
     return TEMPLATE.format(
         today=E(today.strftime("%d %b %Y")), iso=E(d["today"]), kpis=kpi_html,
+        opps=render_opportunities(opp), opp_sub=E(opp_sub),
         funnel=funnel, funnel_table=hidden_table("Application funnel", fun),
         mix=status_mix(counts), week=week_svg, week_table=hidden_table("Applications over time", week_pairs), unit=d["timeline"][0] + undated(sent),
         stopped=stop_svg, stopped_table=hidden_table("Where closed applications stopped", stop_counts),
@@ -341,6 +461,15 @@ th[aria-sort="descending"] .sort::after {{ content: '↓'; opacity: 1; }}
 .filters input {{ min-width: 240px; }}
 .count {{ margin-left: auto; font-size: var(--fs-xs); color: var(--text-muted); align-self: flex-end; }}
 .empty {{ color: var(--text-muted); }}
+.filters label.check {{ flex-direction: row; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--text); }}
+.filters label.check input {{ min-width: 0; }}
+.flag {{ color: var(--tx-interview); cursor: help; margin-right: var(--sp-1); }}
+.soon {{ cursor: help; }}
+ul.fit, ul.plain {{ margin: var(--sp-1) 0 0; padding-left: var(--sp-4); }}
+ul.fit {{ list-style: none; padding-left: 0; }}
+details {{ margin-top: var(--sp-3); }}
+td details {{ margin-top: 0; }}
+summary {{ cursor: pointer; }}
 footer {{ max-width: 1240px; margin: 0 auto; padding: 0 var(--sp-5) var(--sp-6); color: var(--text-muted); font-size: var(--fs-xs); }}
 
 @media (max-width: 1100px) {{ .kpis {{ grid-template-columns: repeat(3, minmax(0, 1fr)); }} .kpi:nth-child(3n+1) {{ border-left: 0; }} .kpi:nth-child(n+4) {{ border-top: 1px solid var(--border); }} }}
@@ -360,7 +489,7 @@ footer {{ max-width: 1240px; margin: 0 auto; padding: 0 var(--sp-5) var(--sp-6);
 <header>
   <div class="bar">
     <div class="brand"><h1>Job search</h1><span>Updated {today}</span></div>
-    <nav aria-label="Sections"><a href="#overview">Overview</a><a href="#pipeline">Pipeline</a><a href="#applications">Applications</a></nav>
+    <nav aria-label="Sections"><a href="#overview">Overview</a><a href="#opportunities">Opportunities</a><a href="#pipeline">Pipeline</a><a href="#applications">Applications</a></nav>
     <button class="theme" id="theme" type="button" role="switch" aria-checked="false" aria-label="Dark theme">
       <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
       <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
@@ -372,6 +501,13 @@ footer {{ max-width: 1240px; margin: 0 auto; padding: 0 var(--sp-5) var(--sp-6);
     <h2 id="h-overview" class="sr-only">Overview</h2>
     <div class="kpis">{kpis}</div>
     {unknown}
+  </section>
+
+  <section id="opportunities" aria-labelledby="h-opps">
+    <div class="panel">
+      <div class="panel-head"><h2 id="h-opps">Open opportunities</h2><p>{opp_sub}</p></div>
+      {opps}
+    </div>
   </section>
 
   <section id="pipeline" aria-labelledby="h-pipeline">
@@ -429,7 +565,7 @@ footer {{ max-width: 1240px; margin: 0 auto; padding: 0 var(--sp-5) var(--sp-6);
     </div>
   </section>
 </main>
-<footer>Generated by Claude Code from job_search_tracker.csv on {iso}.</footer>
+<footer>Generated by Claude Code from job_search_tracker.csv and job_scraper/seen_jobs.json on {iso}.</footer>
 <script>
 (function () {{
   var root = document.documentElement, btn = document.getElementById('theme');
@@ -459,6 +595,23 @@ footer {{ max-width: 1240px; margin: 0 auto; padding: 0 var(--sp-5) var(--sp-6);
     count.textContent = shown + ' of ' + rows.length;
   }}
   [fs, fc, fq].forEach(function (el) {{ el.addEventListener('input', filter); }});
+
+  var otable = document.querySelector('#opps tbody');
+  if (otable) {{
+    var orows = Array.prototype.filter.call(otable.rows, function (r) {{ return r.dataset.text !== undefined; }});
+    var ov = document.getElementById('o-verdict'), os = document.getElementById('o-soon'), oq = document.getElementById('o-q');
+    var ocount = document.getElementById('o-count');
+    var ofilter = function () {{
+      var q = oq.value.trim().toLowerCase(), shown = 0;
+      orows.forEach(function (r) {{
+        var ok = (!ov.value || r.dataset.verdict === ov.value) && (!os.checked || r.dataset.urgent === '1')
+          && (!q || r.dataset.text.indexOf(q) !== -1);
+        r.hidden = !ok; if (ok) shown++;
+      }});
+      ocount.textContent = shown + ' of ' + orows.length;
+    }};
+    [ov, os, oq].forEach(function (el) {{ el.addEventListener('input', ofilter); }});
+  }}
 
   document.querySelectorAll('#apps .sort').forEach(function (b) {{
     b.addEventListener('click', function () {{
@@ -493,6 +646,7 @@ def main():
     p = argparse.ArgumentParser(description="Render the offline application dashboard.")
     p.add_argument("--root", default=".", help="repo root holding job_search_tracker.csv")
     p.add_argument("--out", default=os.path.join("reports", "application-dashboard.html"))
+    p.add_argument("--min-score", type=int, default=0, help="hide open opportunities scoring below N")
     a = p.parse_args()
     a.out = os.path.expanduser(a.out)  # a quoted ~/Desktop/report.html is not expanded by the shell
     # settings.json pre-approves this script, so --out must not reach arbitrary files
@@ -500,7 +654,8 @@ def main():
     if not (a.out.lower().endswith(".html") and os.path.realpath(a.out).lower().endswith(".html")):
         p.error("--out must end in .html (and not be a symlink to another kind of file)")
     data = load(a.root)
-    html = render(data)
+    opp = load_opportunities(a.root, datetime.date.fromisoformat(data["today"]), a.min_score)
+    html = render(data, opp)
     out_dir = os.path.dirname(os.path.abspath(a.out))
     os.makedirs(out_dir, exist_ok=True)
     # Write a fresh file and rename it over --out: the rename replaces the name itself, so a
@@ -520,6 +675,14 @@ def main():
           f"closed {c.get('Rejected/Closed', 0)}, past CV screen {data['progress_rate']}, "
           f"rejection rate {data['rejection_rate']}"
           + (f"; unrecognised status values: {unknown_list(data)}" if data["unknown"] else ""))
+    if opp["state_found"]:
+        open_rows = opp["opportunities"]
+        good = sum(1 for r in open_rows if r.get("rank_verdict") in ("Strong Fit", "Good Fit"))
+        print(f"open opportunities {len(open_rows)} ({good} Strong/Good Fit), "
+              f"vetoed {len(opp['vetoed'])}, deadline passed {len(opp['deadline_passed'])}, "
+              f"awaiting /rank {awaiting_rank(opp)}")
+        for r in (r for r in open_rows if r.get("urgent")):
+            print(f"closing soon: {r.get('company')} - {r.get('title')} - {r.get('deadline')}")
 
 
 if __name__ == "__main__":

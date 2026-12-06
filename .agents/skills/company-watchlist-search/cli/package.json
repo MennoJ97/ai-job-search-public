@@ -1,0 +1,20 @@
+{
+  "name": "company-watchlist-cli",
+  "version": "1.0.0",
+  "description": "CLI that searches a curated watchlist of companies' own career boards via their public ATS feeds (Ashby, Greenhouse, Lever, Recruitee, Workday, Homerun, Teamtailor, Personio, Workable, Eightfold, WordPress) — no authentication, zero runtime dependencies.",
+  "type": "module",
+  "main": "src/cli.ts",
+  "bin": {
+    "company-watchlist-search": "src/cli.ts"
+  },
+  "scripts": {
+    "start": "bun run src/cli.ts",
+    "test": "bun test --timeout 30000",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "typescript": "^5.4.0",
+    "@types/bun": "1.3.14"
+  }
+}

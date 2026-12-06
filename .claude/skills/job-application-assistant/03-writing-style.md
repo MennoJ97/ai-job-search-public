@@ -106,5 +106,6 @@ The cover letter is **not a CV repetition**. It should be forward-looking:
 
 ## Multi-language Applications
 - Default to the language of the job posting
+- **One language per package.** CV and cover letter go in the same language as each other, the posting's language. A letter in one language with a CV in another reads as unfinished.
 - Cover letters in the posting's language should feel natural, not translated
 - Slightly warmer, more personal tone may be acceptable in some languages

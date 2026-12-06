@@ -865,6 +865,16 @@ class SubdirectoryGitignoreTests(GuardRepoFixture):
         result = run_guards(self.root)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_gitignore_inside_a_nested_checkout_is_not_read(self):
+        # A worktree under .claude/worktrees/ has a .git file and is its own
+        # repository; git never applies its .gitignore to this one.
+        wt = self.root / ".claude" / "worktrees" / "session-abc"
+        wt.mkdir(parents=True)
+        (wt / ".git").write_text("gitdir: /elsewhere/.git/worktrees/session-abc\n", encoding="utf-8")
+        (wt / ".gitignore").write_text("!job_search_tracker.csv\n", encoding="utf-8")
+        result = run_guards(self.root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
 
 class GitignoreReadLikeGitTests(GuardRepoFixture):
     """The guard must read a .gitignore line for line as `git check-ignore` does:
@@ -1229,6 +1239,13 @@ class LocalNegationsTests(GuardRepoFixture):
                     self.assertIn("negates a required personal-data ignore rule", result.stdout)
                     self.assertIn("security-guards-local.txt:1", result.stdout)
 
+    # PRIVATE-REPO OVERRIDE: this fork tracks job_search_tracker.csv on purpose
+    # (see ALLOWED_IGNORE_NEGATIONS), so the .gitignore line is reviewed and only
+    # the local-file refusal is reported. The guard still fails the case.
+    @unittest.skipIf(
+        "!job_search_tracker.csv" in security_guards.ALLOWED_IGNORE_NEGATIONS,
+        "private fork allowlists !job_search_tracker.csv in ALLOWED_IGNORE_NEGATIONS",
+    )
     def test_rejected_required_negation_is_not_also_allowlisted(self):
         # The refusal must also leave the .gitignore line itself failing, so a
         # rejected local entry cannot widen the allowlist as a side effect.

@@ -146,6 +146,70 @@ class HtmlReportGitignoreTests(unittest.TestCase):
         )
 
 
+class HtmlReportOpportunitiesTests(unittest.TestCase):
+    """The dashboard shows the ranked jobs still open alongside the applications,
+    and gets them from rank_state.py's read-only query - never by reading
+    seen_jobs.json into the conversation (the rule /rank Step 1 set, #395)."""
+
+    def setUp(self):
+        self.text = COMMAND_FILE.read_text(encoding="utf-8")
+        self.step1 = self.text.split("## Step 2")[0].split("## Step 1")[1]
+
+    def test_step1_routes_opportunities_through_the_read_only_query(self):
+        self.assertIn("python3 tools/rank_state.py opportunities", self.step1)
+        self.assertIn("Never read `job_scraper/seen_jobs.json` into the conversation", self.step1)
+
+    def test_spec_never_writes_scraper_state(self):
+        self.assertNotIn("sweep --write", self.text)
+        self.assertIn("never writes to the tracker, the archive or `job_scraper/seen_jobs.json`", self.text)
+
+    def test_agent_written_fields_are_escaped_as_untrusted(self):
+        self.assertIn("**untrusted data**", self.step1)
+        escaping = self.text.split("**Escaping (required):**")[1].split("\n\n")[0]
+        for field in ("`strengths`", "`gaps`", "`language_note`", "`guard`"):
+            self.assertIn(field, escaping)
+
+    def test_query_subcommand_exists_in_the_tool(self):
+        tool = (REPO_ROOT / "tools" / "rank_state.py").read_text(encoding="utf-8")
+        self.assertIn('sub.add_parser("opportunities"', tool)
+
+    def test_script_renders_opportunities_escaped_and_leaves_state_untouched(self):
+        payload = "<img src=x onerror=alert(1)>"
+        today = datetime.date.today()
+        seen = {"seen": {
+            "open": {"status": "ranked", "title": "Optics " + payload, "company": "Acme",
+                     "url": "https://example.com/job", "rank_score": 80, "rank_verdict": "Strong Fit",
+                     "deadline": (today + datetime.timedelta(days=3)).isoformat(),
+                     "strengths": [payload], "gaps": ["gap"], "guard": "clean"},
+            "tracked": {"status": "ranked", "title": "Dev", "company": "Tracked", "rank_score": 90,
+                        "rank_verdict": "Strong Fit"},
+            "new": {"status": "new", "title": "Later", "company": "Beta"},
+        }}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            header = HtmlReportTrackerFieldTests.CANONICAL_HEADER
+            row = {"date": "2026-10-01", "company": "Tracked", "role": "Dev", "status": "applied"}
+            with open(root / "job_search_tracker.csv", "w", newline="", encoding="utf-8") as f:
+                csv.writer(f).writerows([header, [row.get(h, "") for h in header]])
+            state = root / "job_scraper" / "seen_jobs.json"
+            state.parent.mkdir()
+            state.write_text(json.dumps(seen), encoding="utf-8")
+            before = state.read_bytes()
+            out = root / "out.html"
+            result = subprocess.run([sys.executable, str(REPO_ROOT / "tools" / "html_report.py"), "--root", str(root),
+                                     "--out", str(out)], check=True, capture_output=True, text=True, cwd=REPO_ROOT)
+            html = out.read_text(encoding="utf-8")
+            self.assertEqual(state.read_bytes(), before)
+        self.assertIn('id="opps"', html)
+        self.assertNotIn("<img src=x", html)
+        self.assertIn("Optics", html)
+        self.assertIn("open opportunities 1 (1 Strong/Good Fit)", result.stdout)
+        self.assertIn("awaiting /rank 1", result.stdout)
+        self.assertIn("closing soon: Acme", result.stdout)
+        opp_table = html.split('id="opps"')[1].split("</table>")[0]
+        self.assertNotIn("Tracked", opp_table)
+
+
 class HtmlReportScriptTests(unittest.TestCase):
     """tools/html_report.py renders a fixture tracker safely and offline."""
 

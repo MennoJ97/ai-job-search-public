@@ -1,0 +1,123 @@
+%% CV - [YOUR_NAME] - [COMPANY], [ROLE]
+%% Template: clean-rule (templates/cv/clean-rule/). Compile with lualatex (see TEMPLATE.md).
+\documentclass[10pt,a4paper]{article}
+
+% !TEX program = lualatex
+\usepackage{fontspec}
+% Dutch CVs only: \usepackage[dutch]{babel} % Dutch hyphenation for long compounds
+% Proxima Nova if its files are in fonts/ next to the .tex, otherwise TeX Gyre Heros (ships with MiKTeX/TeX Live)
+\IfFileExists{fonts/ProximaNova-Regular.otf}{%
+  \setmainfont{ProximaNova-Regular.otf}[Path=fonts/, BoldFont=ProximaNova-Bold.otf]%
+}{%
+  \setmainfont{TeX Gyre Heros}%
+}
+\usepackage[left=2.4cm,right=2.4cm,top=1.2cm,bottom=1.2cm]{geometry}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usepackage{enumitem}
+\usepackage{needspace} % keeps an \entry title with its bullets
+\usepackage[hidelinks]{hyperref}
+\hypersetup{pdftitle={[YOUR_NAME] - CV - [ROLE], [COMPANY]}, pdfauthor={[YOUR_NAME]}}
+
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0pt}
+
+% ---------- Helpers ----------
+% Section heading: full-width rule above, letter-spaced bold caps.
+% LetterSpace stays at 6: from 8 up, pdftotext reads "E D U C AT I O N" and ATS loses the heading.
+\newcommand{\sectionhead}[1]{%
+  \vspace{9pt}%
+  \noindent\rule{\linewidth}{0.6pt}\par
+  \vspace{9pt}%
+  {\addfontfeature{LetterSpace=6}\bfseries\MakeUppercase{#1}\par}%
+  \vspace{5pt}%
+}
+
+\setlist[itemize]{leftmargin=1.3em,itemsep=2pt,topsep=3pt,parsep=0pt,label=\textbullet}
+
+% \entry{Organisation}{Role}{Dates}{Location}
+\newcommand{\entry}[4]{%
+  \needspace{5\baselineskip}%
+  \vspace{4pt}%
+  \noindent{\bfseries #1}\hfill{\bfseries #3}\par
+  \vspace{5pt}%
+  {\bfseries #2}\hfill #4\par
+  \vspace{2pt}%
+}
+
+\begin{document}
+\small
+
+% ---------- Header ----------
+% Round photo on the left; omitted (empty slot) when [PHOTO_FILE] is missing.
+\begin{minipage}[c]{0.25\textwidth}
+  \centering
+  \IfFileExists{[PHOTO_FILE]}{%
+    \begin{tikzpicture}
+      \clip (0,0) circle (1.65cm);
+      \node at (0,0) {\includegraphics[width=3.3cm,height=3.3cm]{[PHOTO_FILE]}};
+    \end{tikzpicture}%
+  }{}
+\end{minipage}%
+\hspace{0.03\textwidth}%
+\begin{minipage}[c]{0.70\textwidth}
+  \raggedright
+  {\fontsize{32}{36}\selectfont\bfseries [YOUR_NAME]}\par
+  \vspace{6pt}
+  [YOUR_CITY] \\
+  [YOUR_PHONE] \\
+  \href{mailto:[YOUR_EMAIL]}{[YOUR_EMAIL]} \\
+  \href{[YOUR_LINKEDIN_URL]}{[YOUR_LINKEDIN_DISPLAY]} \textbar{}
+  \href{[YOUR_GITHUB_URL]}{[YOUR_GITHUB_DISPLAY]} \textbar{}
+  \href{[YOUR_WEBSITE_URL]}{[YOUR_WEBSITE_DISPLAY]}
+\end{minipage}
+
+% ---------- Profile ----------
+\sectionhead{Profile}
+[PROFILE_STATEMENT]
+
+% ---------- Core competencies ----------
+\sectionhead{Core Competencies}
+\begin{itemize}
+  \item \textbf{[COMPETENCY_LABEL]:} [COMPETENCY_DETAIL]
+\end{itemize}
+
+% ---------- Professional experience ----------
+\sectionhead{Professional Experience}
+
+\entry{[ORGANISATION]}{[ROLE_TITLE]}{[START] - [END]}{[LOCATION]}
+\begin{itemize}
+  \item [ACHIEVEMENT_BULLET]
+\end{itemize}
+
+% ---------- Independent projects ----------
+\sectionhead{Independent Projects}
+\begin{itemize}
+  \item \textbf{\href{[PROJECT_URL]}{[PROJECT_NAME]}}: [PROJECT_DESCRIPTION] % add ([YEAR]) only when the projects span different years
+\end{itemize}
+
+% ---------- Education ----------
+\sectionhead{Education}
+
+\entry{[INSTITUTION]}{[DEGREE]}{[START] - [END]}{[LOCATION]}
+\begin{itemize}
+  \item [THESIS_OR_DETAIL]
+\end{itemize}
+
+% ---------- Languages ----------
+\sectionhead{Languages}
+[LANGUAGES_LINE]
+
+% ---------- Publications ----------
+\sectionhead{Publications}
+\begin{itemize}
+  \item [PUBLICATION]
+\end{itemize}
+
+% ---------- References ----------
+% \enlargethispage{2\baselineskip} here rescues a trailing section that just barely spills to page 3
+\sectionhead{References}
+Available upon request.
+
+\end{document}

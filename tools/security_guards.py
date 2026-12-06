@@ -78,11 +78,30 @@ errors: list[str] = []
 # an entry must add it here too - that is the point: the diff shows both.
 ALLOWED_PERMISSIONS = {
     "Skill(job-application-assistant)",
-    # No portal CLI ships here (they live in ai-job-search-dev/community-portals),
-    # and no blanket Bash(bun run:*), which pre-approved `bun run <any file>`.
-    # A fork's portal is pre-approved only inside its own skill (_own_cli_grant);
-    # for /scrape, /apply and /rank it adds `Bash(bun run .agents/skills/<name>/cli/src/cli.ts:*)`
-    # here and in .claude/settings.json, per /add-portal.
+    # No blanket Bash(bun run:*), which pre-approved `bun run <any file>`.
+    # A portal is pre-approved only inside its own skill (_own_cli_grant); for
+    # /scrape, /apply and /rank it needs `Bash(bun run .agents/skills/<name>/cli/src/cli.ts:*)`
+    # here and in .claude/settings.json, per /add-portal - that review step is the point.
+    # linkedin-search and freehire-search came from the template (now in
+    # ai-job-search-dev/community-portals, portals/global/).
+    "Bash(bun run .agents/skills/linkedin-search/cli/src/cli.ts:*)",
+    "Bash(bun run .agents/skills/freehire-search/cli/src/cli.ts:*)",
+    # Fork-local: the company-watchlist portal (GET-only public ATS feeds,
+    # plus Workday's read-only POST search endpoint; no credentials).
+    "Bash(bun run .agents/skills/company-watchlist-search/cli/src/cli.ts:*)",
+    # Fork-local: the EURES portal (public, read-only search/detail API that
+    # mirrors werk.nl vacancies; no credentials).
+    "Bash(bun run .agents/skills/eures-search/cli/src/cli.ts:*)",
+    # Fork-local: PhotonJobs (PhotonDelta's board; GET-only reads of its
+    # server-rendered pages, never the robots-disallowed Getro API; no credentials).
+    "Bash(bun run .agents/skills/photonjobs-search/cli/src/cli.ts:*)",
+    # Fork-local: Magnet.me (GET-only reads of its public jobs.ndjson feed and
+    # job pages; no credentials).
+    "Bash(bun run .agents/skills/magnet-search/cli/src/cli.ts:*)",
+    # Fork-local: Brainport Eindhoven job list (GET-only: the public jobs page,
+    # then the vacancies API its own widget calls, with the widget's public token
+    # read at runtime and never stored; approved by the user 2026-10-20).
+    "Bash(bun run .agents/skills/brainport-search/cli/src/cli.ts:*)",
     "Bash(python salary_lookup.py:*)",
     "Bash(python3 salary_lookup.py:*)",
     "Bash(python tools/rank_state.py:*)",
@@ -626,9 +645,19 @@ def _gitignore_lines(path: Path) -> list[str]:
 
 
 def _other_gitignores():
-    """Every .gitignore below the root, skipping .git and installed dependencies."""
+    """Every .gitignore below the root, skipping .git, installed dependencies
+    and nested checkouts.
+
+    A directory with its own ``.git`` (a worktree under ``.claude/worktrees/``,
+    a submodule) is a separate repository: git does not descend into it, so its
+    .gitignore never applies here. Git also refuses to track a path named
+    ``.git``, so a commit cannot plant one to hide a subdirectory negation.
+    """
     for dirpath, dirnames, filenames in os.walk(ROOT):
-        dirnames[:] = sorted(d for d in dirnames if d not in (".git", "node_modules"))
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if d not in (".git", "node_modules") and not os.path.lexists(os.path.join(dirpath, d, ".git"))
+        )
         if ".gitignore" in filenames and Path(dirpath) != ROOT:
             yield Path(dirpath) / ".gitignore"
 

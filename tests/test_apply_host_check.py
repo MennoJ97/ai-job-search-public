@@ -72,12 +72,6 @@ def portal_hosts(skill_dir: Path) -> set[str]:
     return hosts
 
 
-def discover_installed_portal_hosts(skills_dir: Path = SKILLS_DIR) -> set[str]:
-    return set().union(*(portal_hosts(d) for d in installed_portal_skills(skills_dir)))
-
-
-INSTALLED_PORTAL_HOSTS = discover_installed_portal_hosts()
-
 KNOWN_ATS_APEXES = {
     "greenhouse.io",
     "lever.co",
@@ -87,6 +81,25 @@ KNOWN_ATS_APEXES = {
     "smartrecruiters.com",
     "workable.com",
 }
+
+
+def _under_ats_apex(host: str) -> bool:
+    return any(host == apex or host.endswith(f".{apex}") for apex in KNOWN_ATS_APEXES)
+
+
+def discover_installed_portal_hosts(skills_dir: Path = SKILLS_DIR) -> set[str]:
+    """Board hosts of every installed portal, minus the ATS apexes.
+
+    A portal that reads employers' ATS feeds directly (company-watchlist-search
+    fetches api.ashbyhq.com, boards-api.greenhouse.io, ...) names those hosts
+    in its source, but they are the ATS, not the portal: they keep their own
+    'official_ats' tier rather than being re-labelled as an installed board.
+    """
+    hosts = set().union(*(portal_hosts(d) for d in installed_portal_skills(skills_dir)))
+    return {h for h in hosts if not _under_ats_apex(h)}
+
+
+INSTALLED_PORTAL_HOSTS = discover_installed_portal_hosts()
 
 
 
@@ -254,7 +267,9 @@ class InstalledPortalsAreVerifiedTests(unittest.TestCase):
                 for url in (f"https://{host}/job/1", f"https://www.{host}/job/1", f"https://sub.{host}/job/1"):
                     with self.subTest(portal=skill.name, url=url, enabled=portal_enabled(skill)):
                         tier, _ = classify_posting_host(url)
-                        self.assertEqual(tier, "installed_portal", f"{url} classified as {tier}")
+                        # An ATS host a portal reads from keeps its own verified tier.
+                        expected = "official_ats" if _under_ats_apex(host) else "installed_portal"
+                        self.assertEqual(tier, expected, f"{url} classified as {tier}")
 
     def test_portal_hosts_are_registrable_names_without_www(self):
         for skill in installed_portal_skills():

@@ -1,0 +1,9 @@
+{
+  "companies": [
+    { "id": "ash", "name": "Ash Co", "sector": "quantum", "ats": "ashby", "board": "ashco", "careersUrl": "https://example.com/careers" },
+    { "id": "gh", "name": "Green Co", "sector": "semicon", "ats": "greenhouse", "board": "greenco", "careersUrl": "https://example.com/careers" },
+    { "id": "wd", "name": "Work Co", "sector": "aerospace", "ats": "workday", "board": "workco", "workday": { "host": "wd3", "site": "Careers" }, "careersUrl": "https://example.com/careers" },
+    { "id": "hr", "name": "Home Co", "sector": "investment", "ats": "homerun", "board": "homeco", "careersUrl": "https://example.com/careers", "defaultLocation": "Eindhoven, Netherlands" },
+    { "id": "off", "name": "Disabled Co", "sector": "photonics", "ats": "recruitee", "board": "offco", "careersUrl": "https://example.com/careers", "enabled": false }
+  ]
+}

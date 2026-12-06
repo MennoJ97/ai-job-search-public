@@ -7,15 +7,20 @@ cost is paid on every run regardless of how many jobs are actually scored, and
 it grows for the life of the workspace, since seen_jobs.json is append-only by
 design and most stored entries are `skipped`.
 
-This moves the state-file traffic into code. Three subcommands:
+This moves the state-file traffic into code. Four subcommands:
 
-  candidates   select the eligible entries for this run and project only the
-               fields a scoring agent needs
-  sweep        rule 6's expiry pass over entries this run did not re-score -
-               a stored-date comparison, no fetch, no agent
-  apply        write scoring results back to seen_jobs.json and print the
-               ranked/vetoed/expired/unreachable/gave_up rows Step 5's
-               report is built from
+  candidates     select the eligible entries for this run and project only the
+                 fields a scoring agent needs
+  sweep          rule 6's expiry pass over entries this run did not re-score -
+                 a stored-date comparison, no fetch, no agent
+  apply          write scoring results back to seen_jobs.json and print the
+                 ranked/vetoed/expired/unreachable/gave_up rows Step 5's
+                 report is built from
+  opportunities  read-only: the ranked jobs not yet in the tracker, projected
+                 for /html-report's "Open opportunities" section, plus a
+                 per-status count of the whole state file
+
+The job UI also imports `skip()` to retire one ranked entry from its board.
 
 Selection and projection follow Step 1's rules (status filter, tracker
 exclusion, focus filter, saved fit order, `--limit`/`--all`); the write-back
@@ -32,8 +37,9 @@ Usage:
   python3 tools/rank_state.py candidates [--all] [--focus TEXT] [--limit N]
   python3 tools/rank_state.py sweep [--write] [--exclude KEY,KEY]
   python3 tools/rank_state.py apply --results results.json [--dry-run] [--now ISO-DATETIME]
+  python3 tools/rank_state.py opportunities [--min-score N]
 
-Both subcommands print JSON on stdout. Exit 0 on success, 1 on a usage or
+Every subcommand prints JSON on stdout. Exit 0 on success, 1 on a usage or
 state error, or on `apply` when any result could not be written.
 """
 
@@ -47,6 +53,18 @@ import unicodedata
 from datetime import date, datetime, timedelta, timezone
 from fractions import Fraction
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from untrusted_fields import (  # noqa: E402
+    BULLET_MAX,
+    COMPANY_MAX,
+    LOCATION_MAX,
+    NOTE_MAX,
+    TITLE_MAX,
+    clean_bullets,
+    clean_field,
+    fetch_error_code,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 STATE = ROOT / "job_scraper" / "seen_jobs.json"
@@ -77,8 +95,34 @@ GATE_VERDICTS = ("PASS", "FAIL", "FLAG")
 UNREACHABLE_MAX_ATTEMPTS = 3
 UNREACHABLE_MIN_SPAN = timedelta(hours=48)
 FETCH_ERROR_MAX = 200
-RETRY_FIELDS = ("fetch_attempts", "first_unreachable", "last_fetch_error")
+GUARD_MAX = 200
+RETRY_FIELDS = ("fetch_attempts", "first_unreachable", "last_fetch_error", "fetch_error_code")
 TIMESTAMP = "%Y-%m-%dT%H:%M:%SZ"
+
+# Every free-text field a projected row can carry, with its cap. They come from
+# third-party pages (title/company/location) or from a scoring agent that read
+# one (the rest), so each is cleaned again on the way out: entries stored
+# before untrusted_fields existed, or edited by hand, are covered too.
+ROW_TEXT_FIELDS = {
+    "title": TITLE_MAX,
+    "company": COMPANY_MAX,
+    "location": LOCATION_MAX,
+    "last_fetch_error": FETCH_ERROR_MAX,
+    "language_note": NOTE_MAX,
+    "guard": GUARD_MAX,
+}
+
+
+def safe_row(row: dict) -> dict:
+    """`row` with every free-text field passed through untrusted_fields."""
+    out = dict(row)
+    for field, limit in ROW_TEXT_FIELDS.items():
+        if out.get(field) is not None:
+            out[field] = clean_field(out[field], limit)
+    for field in ("strengths", "gaps"):
+        if field in out:
+            out[field] = clean_bullets(out[field])
+    return out
 
 
 def load_state(path: Path) -> tuple[dict, dict]:
@@ -171,6 +215,17 @@ def tracker_pairs(path: Path) -> set[tuple[str, str]]:
     return pairs
 
 
+def is_tracked(entry: dict, pairs: set[tuple[str, str]]) -> bool:
+    """Whether a scraped entry is a tracker row. A posting title often carries a
+    qualifier the tracker role leaves out ("..., Deep Tech, Leuven, Belgium or
+    Amsterdam" vs "..., Deep Tech"), so each cut at a comma or bracket also counts.
+    Cutting only there keeps "R&D Engineer" from matching "R&D Engineer IPA"."""
+    company = norm(entry.get("company"))
+    title = str(entry.get("title") or "")
+    cuts = [title] + [title[:i] for i, ch in enumerate(title) if ch in ",(["]
+    return any((company, norm(cut)) in pairs for cut in cuts if norm(cut))
+
+
 def entry_location_verdict(entry: dict) -> str | None:
     """location_verdict, falling back to a legacy verdict stored under `location`
     (Step 4: "an entry ranked before this rename may carry a legacy PASS/FAIL/
@@ -194,7 +249,7 @@ def cmd_candidates(args) -> int:
                 continue
         elif status not in ("new", "unreachable"):
             continue
-        if (norm(entry.get("company")), norm(entry.get("title"))) in excluded:
+        if is_tracked(entry, excluded):
             skipped_tracker += 1
             continue
         if args.focus:
@@ -206,16 +261,18 @@ def cmd_candidates(args) -> int:
             if args.focus.lower() not in haystack:
                 continue
         selected.append(
-            {
-                "key": key,
-                "title": entry.get("title"),
-                "company": entry.get("company"),
-                "url": entry.get("url"),
-                "portal": entry.get("portal"),
-                "deadline": entry.get("deadline"),
-                "posted_date": entry.get("posted_date"),
-                "employment_type": entry.get("employment_type"),
-            }
+            safe_row(
+                {
+                    "key": key,
+                    "title": entry.get("title"),
+                    "company": entry.get("company"),
+                    "url": entry.get("url"),
+                    "portal": entry.get("portal"),
+                    "deadline": entry.get("deadline"),
+                    "posted_date": entry.get("posted_date"),
+                    "employment_type": entry.get("employment_type"),
+                }
+            )
         )
 
     # Python's stable sort preserves saved order within each fit level.
@@ -257,15 +314,18 @@ def cmd_sweep(args) -> int:
             continue
         parsed = parse_iso(raw)
         if parsed is None:
-            unparseable.append({"key": key, "portal": entry.get("portal"), "deadline": raw})
+            # The raw value is portal text ("ASAP", free-text dates): shown, so cleaned.
+            unparseable.append({"key": key, "portal": entry.get("portal"), "deadline": clean_field(raw, NOTE_MAX)})
             continue
-        row = {
-            "key": key,
-            "title": entry.get("title"),
-            "company": entry.get("company"),
-            "url": entry.get("url"),
-            "deadline": raw,
-        }
+        row = safe_row(
+            {
+                "key": key,
+                "title": entry.get("title"),
+                "company": entry.get("company"),
+                "url": entry.get("url"),
+                "deadline": raw,
+            }
+        )
         if parsed < today:
             expired.append(row)
         elif (parsed - today).days <= URGENT_DAYS:
@@ -368,20 +428,29 @@ def cmd_apply(args) -> int:
             valid = isinstance(previous, int) and not isinstance(previous, bool)
             attempts = (previous if valid else 0) + 1
             first = parse_timestamp(entry.get("first_unreachable")) or now
-            # Plain, bounded text: it is shown in the report, never acted on.
-            error = " ".join(str(result.get("fetch_error") or "").split())[:FETCH_ERROR_MAX]
+            # The agent's reason is paraphrased from a failed fetch, so it is
+            # cleaned like any posting-derived text: one bounded line, no URLs,
+            # redacted if instruction-shaped. It is shown in the report, never
+            # acted on; `fetch_error_code` is the fixed-vocabulary value any
+            # logic should branch on.
+            raw_error = result.get("fetch_error")
+            error = clean_field(raw_error, FETCH_ERROR_MAX) or ""
             entry["fetch_attempts"] = attempts
             entry["first_unreachable"] = first.strftime(TIMESTAMP)
             if error:
                 entry["last_fetch_error"] = error
-            row = {
-                "key": key,
-                "title": entry.get("title"),
-                "company": entry.get("company"),
-                "url": entry.get("url"),
-                "fetch_attempts": attempts,
-                "last_fetch_error": entry.get("last_fetch_error"),
-            }
+                entry["fetch_error_code"] = fetch_error_code(raw_error)
+            row = safe_row(
+                {
+                    "key": key,
+                    "title": entry.get("title"),
+                    "company": entry.get("company"),
+                    "url": entry.get("url"),
+                    "fetch_attempts": attempts,
+                    "last_fetch_error": entry.get("last_fetch_error"),
+                    "fetch_error_code": entry.get("fetch_error_code"),
+                }
+            )
             if attempts >= UNREACHABLE_MAX_ATTEMPTS and now - first >= UNREACHABLE_MIN_SPAN:
                 # The retry fields stay on the entry as its history; `--all`
                 # can still revive it, like any other expired entry.
@@ -446,16 +515,20 @@ def cmd_apply(args) -> int:
         if entry["language_gate"] == "PASS":
             entry.pop("language_note", None)
         else:
-            entry["language_note"] = result.get("language_note")
+            entry["language_note"] = clean_field(result.get("language_note"), NOTE_MAX)
         # Absence is not a correction: a fetch that degraded to a listing page
         # returns no deadline, and blanking a stored one would erase a real
         # date and make the entry immortal to rule 6's sweep.
         if result.get("deadline"):
             entry["deadline"] = result["deadline"]
+        # The agent's bullets are kept as written apart from untrusted_fields'
+        # cleaning: one line each, no URLs or markup, a bullet that reads as an
+        # instruction replaced by its redaction marker. They are paraphrases of
+        # a third-party posting, and every later /rank prints them back.
         for field in ("strengths", "gaps"):
             value = result.get(field)
             if isinstance(value, list):
-                entry[field] = [str(b) for b in value][:3]
+                entry[field] = clean_bullets(value, BULLET_MAX)
         # The scoring agent's posting_guard verdict line ("clean" or the ⚠ line).
         # Additive and optional: an agent on an older prompt returns none, and
         # nothing is written. Stored so a later reader can see why a row carried
@@ -471,30 +544,32 @@ def cmd_apply(args) -> int:
             text = guard.strip()
             if text.lower().startswith("posting_guard:"):
                 text = text[len("posting_guard:"):].strip()
-            entry["guard"] = "clean" if text.lower().startswith("clean") else text[:200]
+            entry["guard"] = "clean" if text.lower().startswith("clean") else clean_field(text, GUARD_MAX)
         else:
             entry.pop("guard", None)
 
         rows.append(
-            {
-                "key": key,
-                "title": entry.get("title"),
-                "company": entry.get("company"),
-                "location": entry.get("location"),
-                "url": entry.get("url"),
-                "score": score,
-                "verdict": entry["rank_verdict"],
-                "location_verdict": entry["location_verdict"],
-                "language_gate": entry["language_gate"],
-                "language_note": entry.get("language_note"),
-                "deadline": entry.get("deadline"),
-                "posted_date": entry.get("posted_date"),
-                "employment_type": entry.get("employment_type"),
-                "urgent": bool(parsed and today <= parsed <= today + timedelta(days=URGENT_DAYS)),
-                "strengths": entry.get("strengths", []),
-                "gaps": entry.get("gaps", []),
-                "guard": entry.get("guard"),
-            }
+            safe_row(
+                {
+                    "key": key,
+                    "title": entry.get("title"),
+                    "company": entry.get("company"),
+                    "location": entry.get("location"),
+                    "url": entry.get("url"),
+                    "score": score,
+                    "verdict": entry["rank_verdict"],
+                    "location_verdict": entry["location_verdict"],
+                    "language_gate": entry["language_gate"],
+                    "language_note": entry.get("language_note"),
+                    "deadline": entry.get("deadline"),
+                    "posted_date": entry.get("posted_date"),
+                    "employment_type": entry.get("employment_type"),
+                    "urgent": bool(parsed and today <= parsed <= today + timedelta(days=URGENT_DAYS)),
+                    "strengths": entry.get("strengths", []),
+                    "gaps": entry.get("gaps", []),
+                    "guard": entry.get("guard"),
+                }
+            )
         )
 
     if not args.dry_run:
@@ -509,7 +584,7 @@ def cmd_apply(args) -> int:
             {
                 "ranked": ranked,
                 "vetoed": vetoed,
-                "expired": expired,
+                "expired": [safe_row(r) for r in expired],
                 "unreachable": unreachable,
                 "gave_up": gave_up,
                 "errors": errors,
@@ -520,6 +595,135 @@ def cmd_apply(args) -> int:
         )
     )
     return 1 if errors else 0
+
+
+def bullets(value) -> list[str]:
+    """Stored strengths/gaps as a list of strings; a hand-edited bare string
+    is one bullet, not one bullet per character."""
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    if not isinstance(value, list):
+        return []
+    return [str(b) for b in value if str(b).strip()]
+
+
+def cmd_opportunities(args) -> int:
+    """The ranked jobs still open to the user, for /html-report."""
+    print(json.dumps(opportunities(args.state, args.tracker, args.today, args.min_score), indent=2, ensure_ascii=False))
+    return 0
+
+
+def opportunities(state: Path, tracker: Path, today: date, min_score: int = 0) -> dict:
+    """The ranked jobs still open to the user, for /html-report and the job UI.
+
+    Never writes. A ranked entry whose stored deadline has passed is listed
+    under `deadline_passed` instead of being retired - retiring is /rank's
+    sweep, and a dashboard that mutated state would make "regenerate the
+    report" a state change. A missing state file is not an error here: a
+    workspace that has never scraped still gets its applications dashboard.
+    """
+    if not state.is_file():
+        return {
+            "state_found": False,
+            "opportunities": [],
+            "vetoed": [],
+            "deadline_passed": [],
+            "below_min_score": 0,
+            "excluded_by_tracker": 0,
+            "pipeline": {},
+        }
+    _, seen = load_state(state)
+    excluded = tracker_pairs(tracker)
+
+    pipeline: dict[str, int] = {}
+    listed, vetoed, passed = [], [], []
+    below, skipped_tracker = 0, 0
+    for key, entry in seen.items():
+        status = str(entry.get("status") or "unknown")
+        pipeline[status] = pipeline.get(status, 0) + 1
+        if status != "ranked":
+            continue
+        if is_tracked(entry, excluded):
+            # Applied to or consciously tracked: the applications table owns it.
+            skipped_tracker += 1
+            continue
+        score = entry.get("rank_score")
+        if isinstance(score, bool) or not isinstance(score, (int, float)):
+            score = None
+        deadline = entry.get("deadline")
+        parsed = parse_iso(deadline)
+        days_left = (parsed - today).days if parsed else None
+        place = entry.get("location")
+        row = {
+            "key": key,
+            "title": entry.get("title"),
+            "company": entry.get("company"),
+            "url": entry.get("url"),
+            "portal": entry.get("portal"),
+            # A legacy verdict stored under `location` is not a place.
+            "location": None if place in ("PASS", "FAIL", "FLAG") else place,
+            "deadline": deadline,
+            "days_left": days_left,
+            "urgent": days_left is not None and 0 <= days_left <= URGENT_DAYS,
+            "rank_score": score,
+            "rank_verdict": entry.get("rank_verdict"),
+            "rank_date": entry.get("rank_date"),
+            "first_seen": entry.get("first_seen"),
+            "location_verdict": entry_location_verdict(entry),
+            "language_gate": entry.get("language_gate"),
+            "language_note": entry.get("language_note"),
+            "guard": entry.get("guard"),
+            "strengths": bullets(entry.get("strengths")),
+            "gaps": bullets(entry.get("gaps")),
+        }
+        # Read-only, but the rows reach the job UI and /html-report's page, and
+        # through them the model when it reads either back.
+        row = safe_row(row)
+        if days_left is not None and days_left < 0:
+            passed.append(row)
+        elif row["location_verdict"] == "FAIL" or row["language_gate"] == "FAIL":
+            vetoed.append(row)
+        elif score is None or score < min_score:
+            below += 1
+        else:
+            listed.append(row)
+
+    # Best fit first; among equal scores the nearer deadline, then no deadline.
+    order = lambda r: (
+        -(r["rank_score"] if r["rank_score"] is not None else -1),
+        r["days_left"] if r["days_left"] is not None else 10**6,
+        str(r["company"] or "").casefold(),
+    )
+    return {
+        "state_found": True,
+        "opportunities": sorted(listed, key=order),
+        "vetoed": sorted(vetoed, key=order),
+        "deadline_passed": sorted(passed, key=lambda r: r["deadline"]),
+        "below_min_score": below,
+        "excluded_by_tracker": skipped_tracker,
+        "pipeline": dict(sorted(pipeline.items())),
+    }
+
+
+def skip(state: Path, key: str) -> dict:
+    """Mark one ranked job `skipped`, for the job UI's Skip button.
+
+    Only a `ranked` entry can be skipped: that is all the "To apply" row lists,
+    and refusing anything else keeps a stale page from retiring a job that has
+    moved on since it loaded. `skipped` is terminal - not even `candidates
+    --all` selects it again - so this is the one state change the UI makes.
+    Raises KeyError for an unknown key, ValueError for any other status.
+    """
+    doc, seen = load_state(state)
+    entry = seen.get(key)
+    if not isinstance(entry, dict):
+        raise KeyError(key)
+    status = entry.get("status")
+    if status != "ranked":
+        raise ValueError(f"{key} is {status!r}, not ranked")
+    entry["status"] = "skipped"
+    save_state(state, doc)
+    return entry
 
 
 def _force_utf8_output() -> None:
@@ -564,6 +768,11 @@ def main() -> int:
     app.add_argument("--results", required=True, help="JSON array from the scoring agents")
     app.add_argument("--dry-run", action="store_true")
     app.set_defaults(func=cmd_apply)
+
+    opp = sub.add_parser("opportunities", parents=[common], help="read-only: open ranked jobs for /html-report")
+    opp.add_argument("--tracker", type=Path, default=TRACKER)
+    opp.add_argument("--min-score", type=int, default=0, help="hide ranked jobs scoring below this")
+    opp.set_defaults(func=cmd_opportunities)
 
     args = ap.parse_args()
     return args.func(args)
